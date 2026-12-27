@@ -1,4 +1,5 @@
 import {signedIn,account,signIn,signOut,read,NeedLogin} from './api.js';
+import {VERSION} from './config.js';
 import {BOOK_COLS,bookRoom,bookCol,bookingShootType,bookingOptionText,reservationRequestSummary,staffMemoSummary,directBooking,canceledBooking,completedBooking,paymentGuidance,phoneKey,timeSortValue,shiftIsoDate,maskVisitName,maskedName,visitName,visitLast,visitKey} from './rules.js';
 
 const root=document.querySelector('#app'),$=s=>document.querySelector(s);
@@ -10,7 +11,7 @@ const won=n=>n%10000?n.toLocaleString('ko-KR')+'원':n/10000+'만원';
 const ICON={back:'M14.5 5.5 8 12l6.5 6.5',next:'M9.5 5.5 16 12l-6.5 6.5',x:'M6 6l12 12M18 6 6 18',day:'M3.5 9.5h17M8 3v4M16 3v4M5.5 5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',find:'M16 16l4.5 4.5M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z',me:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c0-4 3.3-6.5 7.5-6.5s7.5 2.5 7.5 6.5',call:'M6.5 3.5h3l1.5 4-2 1.5a11 11 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2z'};
 const ico=n=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+ICON[n]+'"/></svg>';
 
-let tab='day',date=today(),mode='board',customers=[],rows=[],loaded='',failed='',stamp='',picked=null,busy=0,found=null,query='',finding=0,askTimer=0;
+let tab='day',date=today(),mode='board',customers=[],rows=[],loaded='',failed='',stamp='',picked=null,busy=0,found=null,query='',finding=0,askTimer=0,memos={},span=null;
 try{mode=localStorage.getItem('studio.view.mode')==='list'?'list':'board';}catch{}
 
 // ---- 기록 읽기
@@ -33,30 +34,43 @@ function fromBooking(b){
  if(directBooking(x))x.payment_amount=0;
  return x;
 }
+// 통합관리가 올려 둔 것: 오늘 이후 예약(day), 손님 메모(memo), 어디까지 읽었는지(span)
+const FEED=[['select','kind,key,value'],['order','kind,key']];
+const parse=v=>{try{return JSON.parse(v);}catch{return null;}};
+function takeFeed(list){memos=Object.fromEntries(list.filter(r=>r.kind==='memo').map(r=>[r.key,r.value]));span=parse(list.find(r=>r.kind==='span')?.value);return list.filter(r=>r.kind==='day').map(r=>({day:r.key,rows:[],hide:[],...parse(r.value)}));}
+const memoOf=x=>memos[x.booking_number]||(x.customer?memos['c:'+x.customer.id]:'')||'';
+const fromFeed=(v,day)=>fromBooking({source:v.shop,external_booking_id:v.id,customer_name:v.name,phone:v.phone,shoot_date:day,shoot_time:v.time,product_name:v.item,option_text:v.option,people_count:v.people,booking_status:v.done?'이용완료':v.wait?'예약 신청':'예약 확정',payment_status:'',payment_amount:null,request_text:'',reservation_answers:[],staff_memo:'',completed_visit_count:null,feed:true,feed_kind:v.kind,seat:!!v.seat});
+// 당일 기록에 통합관리가 아는 것을 더한다: 방금 직접 등록한 예약, 고친 이름과 시간, 옮긴 예약 빼기
+function joinFeed(list,feed,day){
+ if(!feed)return list.map(fromBooking);
+ const now=new Map(feed.rows.map(r=>[String(r.id),r])),have=new Set(list.map(b=>String(b.external_booking_id)));
+ return [...list.filter(b=>!feed.hide.includes(String(b.external_booking_id))).map(b=>{const v=now.get(String(b.external_booking_id));return fromBooking(v?.admin?{...b,customer_name:v.name||b.customer_name,phone:v.phone||b.phone,shoot_time:v.time||b.shoot_time,option_text:v.option||b.option_text}:b);}),...feed.rows.filter(r=>!have.has(String(r.id))).map(r=>fromFeed(r,day))];
+}
 const fromCustomer=c=>({key:'c:'+c.id,customer:c,studio_name:'연동사진관',source:'연동사진관',customer_name:c.customer_name,phone:c.phone||'',email:c.email||'',shoot_date:String(c.shoot_date||'').slice(0,10),shoot_time:String(c.shoot_time||'').slice(0,5),product_name:c.shoot_type||c.products||'촬영 접수',people_count:c.people_count||1,booking_number:c.naver_booking_number||'',booking_status:c.naver_booking_status||'접수',payment_status:c.naver_payment_status||'',payment_amount:c.naver_payment_amount,request_text:c.naver_request_text||'',staff_memo:c.notes||'',option_text:'',reservation_answers:[],completed_visit_count:c.naver_completed_visit_count,customer_type:c.customer_type||''});
 async function loadCustomers(){customers=(await pages('studio_customers',[['select',CUSTOMER],['order','id']])).filter(c=>!String(c.customer_type||'').startsWith('삭제됨'));}
 async function loadDay(quiet){
  const want=date,run=++busy;if(!quiet){failed='';draw();}
  try{
-  const [,list]=await Promise.all([loadCustomers(),pages('studio_daily_bookings',[['select',FIELDS],['shoot_date','eq.'+want],['order','source,external_booking_id']])]);
+  const [,list,feed]=await Promise.all([loadCustomers(),pages('studio_daily_bookings',[['select',FIELDS],['shoot_date','eq.'+want],['order','source,external_booking_id']]),pages('studio_view_feed',[...FEED,['or','(kind.in.(memo,span),and(kind.eq.day,key.eq.'+want+'))']])]);
   if(run!==busy)return;
   if(!list.length&&!customers.length&&account().endsWith(STAFF)&&!(await read('studio_staff',[['select','name'],['limit','1']])).length){signOut();return drawLogin('이 아이디는 끊겼습니다. 사장님께 문의해 주세요.');}
-  const net=list.map(fromBooking),known=new Set(net.map(x=>x.customer?.id).filter(Boolean));
+  const net=joinFeed(list,takeFeed(feed).find(d=>d.day===want&&want>=today()),want),known=new Set(net.map(x=>x.customer?.id).filter(Boolean));
   rows=[...net,...customers.filter(c=>String(c.shoot_date||'').slice(0,10)===want&&!known.has(c.id)).map(fromCustomer)].sort((a,b)=>timeSortValue(a.shoot_time)-timeSortValue(b.shoot_time)||String(a.studio_name).localeCompare(b.studio_name,'ko'));
-  stamp=list.map(x=>x.updated_at).sort().at(-1)||'';loaded=want;failed='';
+  stamp=want>today()?span?.at||'':list.map(x=>x.updated_at).sort().at(-1)||'';loaded=want;failed='';
   if(picked){const now=rows.find(x=>x.key===picked.key);if(now)picked={...now,visits:picked.visits};}
  }catch(e){if(run!==busy)return;if(e instanceof NeedLogin)return drawLogin('로그인이 끝나서 다시 로그인해 주세요.');failed=navigator.onLine?'기록을 읽지 못했습니다.':'인터넷이 연결되어 있지 않습니다.';}
  draw();
 }
 
 // ---- 칸에 적을 말
-const colOf=x=>{const v=x.studio_name===PHILO?[x.product_name,x.option_text].join(' '):bookingShootType(x);return /패키지/.test(v)&&bookCol(v)<0?0:bookCol(v);};
+const colOf=x=>{const v=x.studio_name===PHILO?[x.product_name,x.option_text].join(' '):bookingShootType(x);const c=/패키지/.test(v)&&bookCol(v)<0?0:bookCol(v);return c<0&&x.feed_kind?bookCol(x.feed_kind):c;};
 const kindOf=x=>{const c=colOf(x);if(bookRoom(c))return BOOK_COLS[c][0];const k=bookingShootType(x);return k==='증명여권'?'증명·여권':k;};
 const countOf=x=>{const n=paymentGuidance(x).count||Number(x.people_count)||1;return bookRoom(colOf(x))?Math.max(2,n):n;};
+const saysOff=x=>x.seat?'워크인 자리':'';
 const waiting=x=>/신청/.test(x.booking_status||'');
-const status=x=>canceledBooking(x)?(/노쇼/.test(x.booking_status||'')?'노쇼':'취소'):completedBooking(x)?'이용완료':waiting(x)?'확정 전':'';
+const status=x=>canceledBooking(x)?(/노쇼/.test(x.booking_status||'')?'노쇼':'취소'):completedBooking(x)?'이용완료':waiting(x)?'확정 전':saysOff(x);
 const live=()=>rows.filter(x=>!canceledBooking(x));
-const due=x=>{const g=paymentGuidance(x);return !completedBooking(x)&&g.kind==='onsite'?(g.due>0?won(g.due):'현장 결제'):'';};
+const due=x=>{const g=paymentGuidance(x);return !x.feed&&!completedBooking(x)&&g.kind==='onsite'?(g.due>0?won(g.due):'현장 결제'):'';};
 const revisits=x=>Math.max(0,(Number(x.completed_visit_count)||0)-(completedBooking(x)?1:0));
 
 // ---- 화면
@@ -73,14 +87,14 @@ function draw(){
  drawSide();
 }
 function fresh(){
- if(date!==today()||loaded!==date||!stamp)return '';
+ if(date<today()||loaded!==date||!stamp)return '';
  const min=Math.floor((Date.now()-new Date(stamp))/60000),h=new Date().getHours();
  if(min<20)return '<p class="fresh">'+(min<1?'방금':min+'분 전')+' 사진관 PC 기록</p>';
  const at=new Date(stamp);return '<p class="fresh'+(h>=10&&h<21?' old':'')+'">'+(iso(at)===today()?'':(at.getMonth()+1)+'/'+at.getDate()+' ')+pad(at.getHours())+':'+pad(at.getMinutes())+' 기록'+(h>=10&&h<21?' · 사진관 PC가 꺼져 있을 수 있습니다':'')+'</p>';
 }
 function slot(x){
- const done=completedBooking(x),want=reservationRequestSummary(x),memo=staffMemoSummary(x),pay=due(x),note=done?'이용완료':waiting(x)?'확정 전':[colOf(x)===0||colOf(x)<0?kindOf(x):'',countOf(x)>1||colOf(x)>0?countOf(x)+'명':''].filter(Boolean).join(' · ');
- return '<button class="slot '+(x.studio_name===PHILO?'ph':'yd')+(done?' done':'')+(waiting(x)?' wait':'')+(picked?.key===x.key?' on':'')+'" data-row="'+esc(x.key)+'" aria-label="'+esc([x.shoot_time,x.customer_name,kindOf(x),countOf(x)+'명',done?'이용완료':'',want?'요청 있음':''].filter(Boolean).join(' '))+'"><b><span>'+esc(x.customer_name||'이름 없음')+'</span>'+(pay?'<i>'+esc(pay)+'</i>':'')+'</b><small><span>'+esc(note)+'</span>'+(want?'<em class="want">'+esc(want)+'</em>':memo?'<em>'+esc(memo)+'</em>':'')+'</small></button>';
+ const done=completedBooking(x),want=reservationRequestSummary(x),note1=memoOf(x),memo=note1?'':staffMemoSummary(x),pay=due(x),note=done?'이용완료':waiting(x)?'확정 전':[colOf(x)===0||colOf(x)<0?kindOf(x):'',countOf(x)>1||colOf(x)>0?countOf(x)+'명':''].filter(Boolean).join(' · ');
+ return '<button class="slot '+(x.studio_name===PHILO?'ph':'yd')+(done?' done':'')+(waiting(x)?' wait':'')+(picked?.key===x.key?' on':'')+'" data-row="'+esc(x.key)+'" aria-label="'+esc([x.shoot_time,x.customer_name,kindOf(x),countOf(x)+'명',done?'이용완료':'',want?'요청 있음':'',note1?'메모: '+note1:''].filter(Boolean).join(' '))+'"><b><span>'+esc(x.customer_name||'이름 없음')+'</span>'+(pay?'<i>'+esc(pay)+'</i>':'')+'</b><small><span>'+esc(note)+'</span>'+(note1?'<em class="note'+(want?' small':'')+'">'+esc(want?'메모':note1)+'</em>':'')+(want?'<em class="want">'+esc(want)+'</em>':memo?'<em>'+esc(memo)+'</em>':'')+'</small></button>';
 }
 function drawDay(main){
  if(!$('#dayHead'))main.innerHTML='<header id="dayHead"><div class="datebar"><button data-move="-1" aria-label="하루 전">'+ico('back')+'</button><label class="date"><b></b><small></small><input type="date" aria-label="날짜 고르기"></label><button data-move="1" aria-label="하루 뒤">'+ico('next')+'</button></div></header><section id="sum"></section><div id="bar"></div><section id="board"></section>';
@@ -93,7 +107,7 @@ function drawDay(main){
  const cols=BOOK_COLS.map((c,i)=>i),count=c=>list.filter(x=>colOf(x)===c).length;if(count(-1))cols.push(-1);
  const label=c=>c<0?'그 밖에':BOOK_COLS[c][0],more=cols.filter(c=>(c<0||c>2)&&count(c));
  put($('#bar'),(failed?'<p class="fresh old">'+esc(failed)+' 조금 전 내용입니다.</p>':fresh())+(list.length?'<div class="seg" role="group" aria-label="보는 방법"><button data-mode="board" aria-pressed="'+(mode==='board')+'">시간표</button><button data-mode="list" aria-pressed="'+(mode==='list')+'">목록</button></div>':'')+(list.length&&mode==='board'&&more.length?'<div class="more">'+more.map(c=>'<button data-col="'+c+'">'+label(c)+' <b>'+count(c)+'</b></button>').join('')+'</div>':''));
- if(!list.length)return put($('#board'),'<div class="empty">'+(date>today()?'<b>아직 여기서 볼 수 없는 날입니다.</b><span>내일부터의 예약은 사진관 PC에만 있습니다. 당일이 되면 여기에 나옵니다.</span>':'<b>예약이 없습니다.</b>')+'</div>');
+ if(!list.length)return put($('#board'),'<div class="empty">'+(date>today()&&!(span&&date<=span.to)?'<b>아직 볼 수 없는 날입니다.</b><span>'+(span?esc(dateText(span.to))+'까지의 예약을 보여 드립니다.':'사진관 PC에서 통합관리를 켜면 내일부터의 예약도 나옵니다.')+'</span>':'<b>예약이 없습니다.</b>')+'</div>');
  if(mode==='list'){
   const off=rows.filter(canceledBooking);
   return put($('#board'),'<ul class="list">'+[...list,...off].map(line).join('')+'</ul>');
@@ -105,8 +119,8 @@ function drawDay(main){
  if($('.scroll')&&left)$('.scroll').scrollLeft=left;
 }
 function line(x){
- const s=status(x),want=reservationRequestSummary(x),pay=due(x),day=tab==='find';
- return '<li><button class="line '+(x.studio_name===PHILO?'ph':'yd')+(s==='이용완료'&&!day?' done':'')+(canceledBooking(x)?' off':'')+(picked?.key===x.key?' on':'')+'" data-row="'+esc(x.key)+'"><time>'+(day?esc(x.shoot_date.slice(2).replace(/-/g,'.'))+'<small>'+esc(x.shoot_time)+'</small>':esc(x.shoot_time||'미정'))+'</time><span><b>'+esc(x.customer_name||'이름 없음')+'</b><small>'+esc([shop(x.studio_name),kindOf(x),countOf(x)+'명'].join(' · '))+'</small>'+(want?'<em>'+esc(want)+'</em>':'')+'</span><i>'+esc(canceledBooking(x)?s:day?s:pay||s)+'</i></button></li>';
+ const s=status(x),want=reservationRequestSummary(x),own=memoOf(x),pay=due(x),day=tab==='find';
+ return '<li><button class="line '+(x.studio_name===PHILO?'ph':'yd')+(s==='이용완료'&&!day?' done':'')+(canceledBooking(x)?' off':'')+(picked?.key===x.key?' on':'')+'" data-row="'+esc(x.key)+'"><time>'+(day?esc(x.shoot_date.slice(2).replace(/-/g,'.'))+'<small>'+esc(x.shoot_time)+'</small>':esc(x.shoot_time||'미정'))+'</time><span><b>'+esc(x.customer_name||'이름 없음')+'</b><small>'+esc([shop(x.studio_name),kindOf(x),countOf(x)+'명'].join(' · '))+'</small>'+(own?'<em class="note">'+esc(own)+'</em>':'')+(want?'<em>'+esc(want)+'</em>':'')+'</span><i>'+esc(canceledBooking(x)?s:day?s:pay||s)+'</i></button></li>';
 }
 // ---- 손님 찾기
 function drawFind(main){
@@ -116,7 +130,7 @@ function drawFind(main){
  if(!query)return put(el,'<div class="empty"><span>2024년 2월부터의 예약을 찾습니다.</span></div>');
  if(!found)return put(el,'<div class="empty">'+(failed?'<b>'+esc(failed)+'</b><button class="plain" data-findagain>다시 찾기</button>':/^\d{1,3}$|^.$/.test(query.replace(/[\s-]/g,''))?'<span>이름은 두 글자, 전화번호는 네 자리부터 찾습니다.</span>':'찾는 중입니다.')+'</div>');
  const block=(t,l,n='')=>l.length?'<h2>'+t+' <small>'+l.length+'건</small></h2>'+n+'<ul class="list">'+l.map(line).join('')+'</ul>':'';
- put(el,found.sure.length+found.maybe.length?block('찾은 예약',found.sure)+block('이름이 가려진 지난 예약',found.maybe,'<p class="hint">네이버가 이름 가운데를 가린 기록이라 다른 손님일 수 있습니다. 전화번호 뒤 4자리로 확인해 주세요.</p>')+(found.cut?'<p class="hint">많아서 최근 200건만 보여 드립니다.</p>':''):'<div class="empty"><b>찾는 손님이 없습니다.</b><span>전화번호 뒤 4자리로도 찾아 보세요.</span></div>');
+ put(el,found.next.length+found.sure.length+found.maybe.length?block('앞으로 올 예약',found.next)+block('찾은 예약',found.sure)+block('이름이 가려진 지난 예약',found.maybe,'<p class="hint">네이버가 이름 가운데를 가린 기록이라 다른 손님일 수 있습니다. 전화번호 뒤 4자리로 확인해 주세요.</p>')+(found.cut?'<p class="hint">많아서 최근 200건만 보여 드립니다.</p>':''):'<div class="empty"><b>찾는 손님이 없습니다.</b><span>전화번호 뒤 4자리로도 찾아 보세요.</span></div>');
 }
 async function find(){
  const run=++finding,flat=query.replace(/["\\,()%*_＊]/g,'').trim(),digits=flat.replace(/\D/g,''),byPhone=/^[\d\s.+-]+$/.test(flat);found=null;failed='';
@@ -126,19 +140,21 @@ async function find(){
   if(!customers.length)await loadCustomers();
   const tight=flat.replace(/\s+/g,''),masks=[...new Set([flat,tight].map(maskVisitName))].filter(maskedName);
   const names=[...new Set([flat,tight])].map(n=>'customer_name.ilike."*'+n+'*"').concat(masks.map(n=>'customer_name.eq."'+n+'"'));
-  const list=await read('studio_daily_bookings',[['select',FIELDS],byPhone?['phone','like.*'+digits.slice(-4)+(digits.length>4?'':'*')]:['or','('+names.join(',')+')'],['order','shoot_date.desc,shoot_time.desc'],['limit','200']]);
+  const [ahead,list]=await Promise.all([pages('studio_view_feed',FEED).then(takeFeed),read('studio_daily_bookings',[['select',FIELDS],byPhone?['phone','like.*'+digits.slice(-4)+(digits.length>4?'':'*')]:['or','('+names.join(',')+')'],['order','shoot_date.desc,shoot_time.desc'],['limit','200']])]);
   if(run!==finding)return;
   const has=c=>byPhone?phoneKey(c.phone).includes(digits):visitName(c.customer_name).includes(tight.toLowerCase());
-  const net=list.map(fromBooking).filter(x=>!byPhone||digits.length<=4||!fullPhone(x.phone)||phoneKey(x.phone).includes(digits)),known=new Set(net.map(x=>x.customer?.id).filter(Boolean));
+  const seenIds=new Set(list.map(b=>String(b.external_booking_id))),gone=new Set(ahead.filter(d=>d.day>=today()).flatMap(d=>d.hide.map(String)));
+  const coming=ahead.filter(d=>d.day>=today()).flatMap(d=>d.rows.filter(r=>!seenIds.has(String(r.id))).map(r=>fromFeed(r,d.day))).filter(has);
+  const net=[...list.filter(b=>!gone.has(String(b.external_booking_id))).map(fromBooking),...coming].filter(x=>!byPhone||digits.length<=4||!fullPhone(x.phone)||phoneKey(x.phone).includes(digits)),known=new Set(net.map(x=>x.customer?.id).filter(Boolean));
   const all=[...net,...customers.filter(c=>has(c)&&!known.has(c.id)).map(fromCustomer)].sort((a,b)=>(b.shoot_date+b.shoot_time).localeCompare(a.shoot_date+a.shoot_time));
   const sure=x=>byPhone||visitName(x.customer_name).includes(tight.toLowerCase());
-  found={sure:all.filter(sure),maybe:all.filter(x=>!sure(x)),cut:list.length===200};
+  found={next:all.filter(x=>sure(x)&&x.shoot_date>today()&&!canceledBooking(x)).reverse(),sure:all.filter(x=>sure(x)&&(x.shoot_date<=today()||canceledBooking(x))),maybe:all.filter(x=>!sure(x)),cut:list.length===200};
  }catch(e){if(run!==finding)return;if(e instanceof NeedLogin)return drawLogin('로그인이 끝나서 다시 로그인해 주세요.');failed=navigator.onLine?'기록을 읽지 못했습니다.':'인터넷이 연결되어 있지 않습니다.';}
  draw();
 }
 // ---- 손님 정보
 async function open(key){
- const x=rows.find(r=>r.key===key)||[...(found?.sure||[]),...(found?.maybe||[]),...(picked?.visits||[])].find(r=>r.key===key);if(!x)return;
+ const x=rows.find(r=>r.key===key)||[...(found?.next||[]),...(found?.sure||[]),...(found?.maybe||[]),...(picked?.visits||[])].find(r=>r.key===key);if(!x)return;
  const had=!!picked;picked={...x,visits:null};if(!had&&!wide())history.pushState({side:1},'');draw();$('#side').scrollTop=0;$('#side [data-close]')?.focus({preventScroll:true});
  const mine=picked;
  try{
@@ -157,15 +173,15 @@ addEventListener('popstate',()=>close(false));
 function drawSide(){
  const el=$('#side'),shade=$('#shade');document.body.classList.toggle('open',!!picked);shade.hidden=!picked;
  if(!picked){el.hidden=true;return put(el,'');}
- const x=picked,c=x.customer,g=paymentGuidance(x),want=reservationRequestSummary(x),memo=staffMemoSummary(x),note=String(c?.notes||'').trim(),option=bookingOptionText(x),s=status(x),again=revisits(x),phone=fullPhone(x.phone)?phoneKey(x.phone):'';
+ const x=picked,c=x.customer,g=paymentGuidance(x),want=reservationRequestSummary(x),own=memoOf(x),memo=staffMemoSummary(x),note=String(c?.notes||'').trim(),option=bookingOptionText(x),s=status(x),again=revisits(x),phone=fullPhone(x.phone)?phoneKey(x.phone):'';
  const row=(k,v,cls='')=>v?'<div class="'+cls+'"><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>':'',md=v=>v?String(v).slice(5,10).replace('-','/'):'';
  const steps=c?[['원본 발송',c.original_sent_date],['셀렉',c.selection_date],['수정본 발송',c.retouch_sent_date],['제작 완료',c.production_completed_date]]:[];
  el.hidden=false;
  put(el,'<header class="'+(x.studio_name===PHILO?'ph':'yd')+'"><button class="close" data-close aria-label="닫기">'+ico('x')+'</button><h2>'+esc(x.customer_name||'이름 없음')+'</h2><p>'+esc([dateText(x.shoot_date),x.shoot_time].filter(Boolean).join(' '))+'<br>'+esc([shop(x.studio_name),kindOf(x),countOf(x)+'명'].join(' · '))+'</p>'+(s||again?'<div class="tags">'+(s?'<span class="'+(canceledBooking(x)||waiting(x)?'red':'')+'">'+s+'</span>':'')+(again?'<span>재방문 '+(again+(completedBooking(x)?1:0))+'회</span>':'')+'</div>':'')+'</header>'
   +(want?'<section class="want"><h3>요청사항</h3><p>'+esc(want)+'</p></section>':'')
-  +(memo?'<section><h3>직원 메모</h3><p>'+esc(memo)+'</p></section>':'')+(note&&note!==memo?'<section><h3>고객 메모</h3><p>'+esc(note)+'</p></section>':'')
+  +(own?'<section class="note"><h3>메모</h3><p>'+esc(own)+'</p></section>':'')+(memo?'<section><h3>네이버 메모</h3><p>'+esc(memo)+'</p></section>':'')+(note&&note!==memo?'<section><h3>고객 메모</h3><p>'+esc(note)+'</p></section>':'')
   +(phone?'<a class="call" href="tel:'+phone+'">'+ico('call')+esc(phone.replace(/^(\d{3})(\d{3,4})(\d{4})$/,'$1-$2-$3'))+'</a>':'')
-  +'<dl>'+(phone?'':row('연락처',x.phone))+row('선택 옵션',/^default$/i.test(option)?'':option)+row('결제',canceledBooking(x)?'':g.label,due(x)?'pay':'')+row('이메일',x.email)+row('받는 방법',c?.delivery_method)+row('주소',c?.address)+row('촬영',c?.photographer)+'</dl>'
+  +'<dl>'+(phone?'':row('연락처',x.phone))+row('선택 옵션',/^default$/i.test(option)?'':option)+row('결제',canceledBooking(x)||x.feed?'':g.label,due(x)?'pay':'')+row('이메일',x.email)+row('받는 방법',c?.delivery_method)+row('주소',c?.address)+row('촬영',c?.photographer)+'</dl>'+(x.feed&&x.shoot_date>today()?'<p class="later">요청사항과 결제 내역은 촬영 당일부터 나옵니다.</p>':'')
   +(steps.some(v=>v[1])?'<section><h3>작업</h3><ol class="steps">'+steps.map(([k,v])=>'<li class="'+(v?'on':'')+'">'+k+'<small>'+(md(v)||'아직')+'</small></li>').join('')+'</ol></section>':'')
   +'<section><h3>지난 방문</h3>'+(x.visits===null?'<p class="soft">찾는 중입니다.</p>':x.visits==='x'?'<p class="soft">읽지 못했습니다.</p>':x.visits.length?'<ul class="past">'+x.visits.map(v=>'<li><b>'+esc(v.shoot_date.replace(/-/g,'.'))+'</b><span>'+esc(shop(v.studio_name)+' · '+kindOf(v))+'</span></li>').join('')+'</ul>'+(x.visits.some(v=>maskedName(v.customer_name)||!fullPhone(v.phone))?'<p class="soft">이름이나 번호가 가려진 기록은 뒤 4자리로 맞춘 것입니다.</p>':''):'<p class="soft">찾은 기록이 없습니다.</p>')+'</section>');
 }
@@ -175,7 +191,7 @@ function drawMe(main){
  put(main,'<header class="findhead"><h1>설정</h1></header><div class="me"><section><h2>로그인</h2><p>'+esc(account().replace(STAFF,''))+'</p><button class="plain" data-out>이 기기에서 로그아웃</button></section>'+(app?'':'<section><h2>앱으로 설치</h2><p>'+(ios?'Safari 아래의 공유 버튼을 누르고 <b>홈 화면에 추가</b>를 고르세요.':mac?'Safari는 <b>파일 → Dock에 추가</b>, 크롬은 주소창 오른쪽의 <b>설치</b> 버튼을 누르세요.':'브라우저 메뉴에서 <b>앱 설치</b> 또는 <b>홈 화면에 추가</b>를 고르세요.')+'</p></section>')+'<section><h2>조회 전용</h2><p>여기서는 예약과 손님 정보를 볼 수만 있습니다. 고치거나 메일을 보내는 일은 사진관 PC에서 합니다.</p></section></div>');
 }
 function drawLogin(note=''){
- rows=[];customers=[];loaded='';picked=null;found=null;query='';stamp='';busy++;finding++;document.body.classList.remove('open');
+ rows=[];customers=[];memos={};span=null;loaded='';picked=null;found=null;query='';stamp='';busy++;finding++;document.body.classList.remove('open');
  root.innerHTML='<form class="login"><img src="icon-192.png" alt="" width="64" height="64"><h1>연동 조회</h1><p>예약과 손님 정보를 봅니다.</p><label>아이디<input name="email" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required></label><label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label><p class="bad" role="alert">'+esc(note)+'</p><button class="go">로그인</button></form>';
  $('.login').onsubmit=async e=>{
   e.preventDefault();const f=e.target,b=$('.go'),bad=$('.bad');b.disabled=true;b.textContent='로그인 중';bad.textContent='';
@@ -202,5 +218,15 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')close();if(e.key==='
 let seen=today();
 function again(){if(!signedIn()||document.hidden)return;if(seen!==today()){if(date===seen)date=today();seen=today();}if(tab==='day')loadDay(loaded===date);}
 document.addEventListener('visibilitychange',again);addEventListener('online',again);setInterval(again,60000);
+// 새 화면이 올라오면 스스로 바뀐다. 손님 정보를 보거나 글자를 적는 중이면 끝난 뒤에 바뀐다.
+async function renew(){
+ if(document.hidden||picked||document.activeElement?.matches('input')||[...document.querySelectorAll('.login input')].some(i=>i.value))return;
+ try{
+  const r=await fetch('config.js',{cache:'no-store'}),v=r.ok&&(await r.text()).match(/VERSION='([\w.-]+)'/)?.[1];
+  if(!v||v===VERSION||picked||sessionStorage.getItem('studio.view.renew')===v)return;
+  sessionStorage.setItem('studio.view.renew',v);location.reload();
+ }catch{}
+}
+document.addEventListener('visibilitychange',renew);setInterval(renew,300000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 signedIn()?(draw(),loadDay()):drawLogin();

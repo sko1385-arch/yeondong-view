@@ -42,3 +42,5 @@ main{padding:14px 20px 30px}.datebar{justify-content:flex-start;gap:6px;padding:
 .scroll{border:1px solid var(--line);border-radius:14px;max-height:calc(100dvh - 210px);min-height:320px}thead th{position:sticky;top:0;z-index:3}thead th:first-child{z-index:4}thead th{height:42px;font-size:14.5px}tr:last-child td,tr:last-child th{border-bottom:0}.slot{padding:4px 10px}.slot b{font-size:15px}
 #side{position:sticky;top:0;inset:0 auto auto;height:100dvh;max-height:none;border-radius:0;border-left:1px solid var(--line);animation:none}#shade{display:none!important}}
 @media(prefers-reduced-motion:reduce){#side{animation:none}}
+.slot em.note{background:var(--blue);color:#fff}.slot em.note.small{flex:none}.line em.note{color:var(--blue)}.slot.done em.note{opacity:.75}
+#side section.note{margin:14px 20px 0;padding:11px 14px 12px;border-radius:12px;background:#eceeff}#side .note h3{color:var(--blue)}#side .note p{font-size:16px;font-weight:600}.later{margin:0;padding:12px 20px 0;color:var(--soft);font-size:13px}
