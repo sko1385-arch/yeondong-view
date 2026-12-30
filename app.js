@@ -41,7 +41,19 @@ function takeFeed(list){memos=Object.fromEntries(list.filter(r=>r.kind==='memo')
 const memoOf=x=>memos[x.booking_number]||(x.customer?memos['c:'+x.customer.id]:'')||'';
 const fromFeed=(v,day)=>fromBooking({source:v.shop,external_booking_id:v.id,customer_name:v.name,phone:v.phone,shoot_date:day,shoot_time:v.time,product_name:v.item,option_text:v.option,people_count:v.people,booking_status:v.done?'이용완료':v.wait?'예약 신청':'예약 확정',payment_status:'',payment_amount:null,request_text:'',reservation_answers:[],staff_memo:'',completed_visit_count:null,feed:true,feed_kind:v.kind,seat:!!v.seat});
 // 당일 기록에 통합관리가 아는 것을 더한다: 방금 직접 등록한 예약, 고친 이름과 시간, 옮긴 예약 빼기
+// 내일부터는 통합관리가 방금 읽은 것이 맞다. 당일 기록에는 며칠 전 상태가 남아 있어 취소·확정·바뀐 시간을 맞춘다.
+function settle(list,feed,day){
+ if(!(day>today()&&span&&day<=span.to))return list;
+ const now=new Map((feed?.rows||[]).map(r=>[String(r.id),r])),hide=(feed?.hide||[]).map(String);
+ return list.map(b=>{
+  const id=String(b.external_booking_id),v=now.get(id);
+  if(!(new Date(b.updated_at)<new Date(span.at))||hide.includes(id))return b;
+  if(!v)return canceledBooking(b)?b:{...b,booking_status:'취소'};
+  return {...b,shoot_time:v.time||b.shoot_time,booking_status:v.done?'이용완료':v.wait?'예약 신청':'예약 확정'};
+ });
+}
 function joinFeed(list,feed,day){
+ list=settle(list,feed,day);
  if(!feed)return list.map(fromBooking);
  const now=new Map(feed.rows.map(r=>[String(r.id),r])),have=new Set(list.map(b=>String(b.external_booking_id)));
  return [...list.filter(b=>!feed.hide.includes(String(b.external_booking_id))).map(b=>{const v=now.get(String(b.external_booking_id));return fromBooking(v?.admin?{...b,customer_name:v.name||b.customer_name,phone:v.phone||b.phone,shoot_time:v.time||b.shoot_time,option_text:v.option||b.option_text}:b);}),...feed.rows.filter(r=>!have.has(String(r.id))).map(r=>fromFeed(r,day))];
@@ -145,7 +157,8 @@ async function find(){
   const has=c=>byPhone?phoneKey(c.phone).includes(digits):visitName(c.customer_name).includes(tight.toLowerCase());
   const seenIds=new Set(list.map(b=>String(b.external_booking_id))),gone=new Set(ahead.filter(d=>d.day>=today()).flatMap(d=>d.hide.map(String)));
   const coming=ahead.filter(d=>d.day>=today()).flatMap(d=>d.rows.filter(r=>!seenIds.has(String(r.id))).map(r=>fromFeed(r,d.day))).filter(has);
-  const net=[...list.filter(b=>!gone.has(String(b.external_booking_id))).map(fromBooking),...coming].filter(x=>!byPhone||digits.length<=4||!fullPhone(x.phone)||phoneKey(x.phone).includes(digits)),known=new Set(net.map(x=>x.customer?.id).filter(Boolean));
+  const now=list.flatMap(b=>{const day=String(b.shoot_date).slice(0,10);return settle([b],ahead.find(d=>d.day===day),day);});
+  const net=[...now.filter(b=>!gone.has(String(b.external_booking_id))).map(fromBooking),...coming].filter(x=>!byPhone||digits.length<=4||!fullPhone(x.phone)||phoneKey(x.phone).includes(digits)),known=new Set(net.map(x=>x.customer?.id).filter(Boolean));
   const all=[...net,...customers.filter(c=>has(c)&&!known.has(c.id)).map(fromCustomer)].sort((a,b)=>(b.shoot_date+b.shoot_time).localeCompare(a.shoot_date+a.shoot_time));
   const sure=x=>byPhone||visitName(x.customer_name).includes(tight.toLowerCase());
   found={next:all.filter(x=>sure(x)&&x.shoot_date>today()&&!canceledBooking(x)).reverse(),sure:all.filter(x=>sure(x)&&(x.shoot_date<=today()||canceledBooking(x))),maybe:all.filter(x=>!sure(x)),cut:list.length===200};
