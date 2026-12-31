@@ -44,3 +44,11 @@ main{padding:14px 20px 30px}.datebar{justify-content:flex-start;gap:6px;padding:
 @media(prefers-reduced-motion:reduce){#side{animation:none}}
 .slot em.note{background:var(--blue);color:#fff}.slot em.note.small{flex:none}.line em.note{color:var(--blue)}.slot.done em.note{opacity:.75}
 #side section.note{margin:14px 20px 0;padding:11px 14px 12px;border-radius:12px;background:#eceeff}#side .note h3{color:var(--blue)}#side .note p{font-size:16px;font-weight:600}.later{margin:0;padding:12px 20px 0;color:var(--soft);font-size:13px}
+.datebar button:disabled{opacity:.25;cursor:default}div.date{cursor:default}
+.salesum{margin:0 12px;padding:16px 18px 15px;border-radius:14px;background:var(--blue);color:#fff}.salesum small{font-size:13px;color:#e3e5ff}.salesum strong{display:block;font-size:34px;line-height:42px;letter-spacing:-1px}.salesum p{margin-top:6px;font-size:13px;color:#e3e5ff}
+.salesum~.fresh{padding:10px 16px 0}
+.salecards{display:grid;gap:10px;padding:12px}.salecards article{border:1px solid var(--line);border-radius:14px;overflow:hidden;padding-bottom:12px}.salecards header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:12px 16px}.salecards .yd header{background:var(--yd)}.salecards .ph header{background:var(--ph)}.salecards .sg header{background:#e9eadf}.salecards h2{font-size:15.5px}.salecards header b{font-size:21px;letter-spacing:-.5px}
+.salecards dl{padding:8px 16px 0}.salecards dl div{display:flex;justify-content:space-between;gap:12px;padding:4px 0;color:var(--sub)}.salecards dl .part{color:var(--ink);font-weight:700}.salecards dl div:not(:first-child).part{margin-top:7px;padding-top:10px;border-top:1px solid var(--line)}.salecards p{padding:8px 16px 0;font-size:13.5px}.salecards .bad{color:var(--red)}
+.saledays{padding:10px 16px 20px}.saledays h2{font-size:15px;margin-bottom:4px}.saledays ul{list-style:none;padding:0}.saledays li{border-top:1px solid var(--line)}.saledays button{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:48px;text-align:left}.saledays b{font-weight:600}
+@media(min-width:700px){.salecards{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}}
+@media(min-width:1000px){.salesum{margin:0}.salecards{padding:14px 0}.saledays{padding:10px 0 20px;max-width:560px}.salesum~.fresh{padding:10px 0 0}}

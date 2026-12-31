@@ -8,10 +8,10 @@ const pad=n=>String(n).padStart(2,'0'),iso=d=>d.getFullYear()+'-'+pad(d.getMonth
 const STAFF='@staff.invalid',PHILO='스튜디오 필로블루',shop=s=>s===PHILO?'필로블루':'연동';
 const DAYS='일월화수목금토',dateText=d=>{const x=new Date(d+'T12:00');return (x.getMonth()+1)+'월 '+x.getDate()+'일 '+DAYS[x.getDay()]+'요일';};
 const won=n=>n%10000?n.toLocaleString('ko-KR')+'원':n/10000+'만원';
-const ICON={back:'M14.5 5.5 8 12l6.5 6.5',next:'M9.5 5.5 16 12l-6.5 6.5',x:'M6 6l12 12M18 6 6 18',day:'M3.5 9.5h17M8 3v4M16 3v4M5.5 5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',find:'M16 16l4.5 4.5M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z',me:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c0-4 3.3-6.5 7.5-6.5s7.5 2.5 7.5 6.5',call:'M6.5 3.5h3l1.5 4-2 1.5a11 11 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2z'};
+const ICON={back:'M14.5 5.5 8 12l6.5 6.5',next:'M9.5 5.5 16 12l-6.5 6.5',x:'M6 6l12 12M18 6 6 18',day:'M3.5 9.5h17M8 3v4M16 3v4M5.5 5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',find:'M16 16l4.5 4.5M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z',me:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c0-4 3.3-6.5 7.5-6.5s7.5 2.5 7.5 6.5',sale:'M4 20.5h16M6.5 17v-5M12 17V5.5M17.5 17V9',call:'M6.5 3.5h3l1.5 4-2 1.5a11 11 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.5 5.7a2 2 0 0 1 2-2.2z'};
 const ico=n=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+ICON[n]+'"/></svg>';
 
-let tab='day',date=today(),mode='board',customers=[],rows=[],loaded='',failed='',stamp='',picked=null,busy=0,found=null,query='',finding=0,askTimer=0,memos={},span=null;
+let tab='day',date=today(),mode='board',customers=[],rows=[],loaded='',failed='',stamp='',picked=null,busy=0,found=null,query='',finding=0,askTimer=0,memos={},span=null,sales=null,saleDay='',saleRun=0;
 try{mode=localStorage.getItem('studio.view.mode')==='list'?'list':'board';}catch{}
 
 // ---- 기록 읽기
@@ -88,14 +88,14 @@ const revisits=x=>Math.max(0,(Number(x.completed_visit_count)||0)-(completedBook
 // ---- 화면
 function frame(){
  if($('.shell'))return;
- root.innerHTML='<div class="shell"><nav class="tabs" aria-label="메뉴"><strong>연동 조회</strong><button data-tab="day">'+ico('day')+'<span>시간표</span></button><button data-tab="find">'+ico('find')+'<span>손님 찾기</span></button><button data-tab="me">'+ico('me')+'<span>설정</span></button></nav><main id="main"></main><aside id="side" aria-label="손님 정보" hidden></aside><div id="shade" hidden></div></div>';
+ root.innerHTML='<div class="shell"><nav class="tabs" aria-label="메뉴"><strong>연동 조회</strong><button data-tab="day">'+ico('day')+'<span>시간표</span></button><button data-tab="find">'+ico('find')+'<span>손님 찾기</span></button>'+(owner()?'<button data-tab="sale">'+ico('sale')+'<span>매출</span></button>':'')+'<button data-tab="me">'+ico('me')+'<span>설정</span></button></nav><main id="main"></main><aside id="side" aria-label="손님 정보" hidden></aside><div id="shade" hidden></div></div>';
 }
 function put(el,html){if(el.last===html)return;el.last=html;el.innerHTML=html;}
 function draw(){
  if(!signedIn())return drawLogin();
  frame();document.querySelectorAll('[data-tab]').forEach(b=>b.dataset.tab===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
  const main=$('#main');if(main.dataset.tab!==tab){main.dataset.tab=tab;main.last=null;main.innerHTML='';scrollTo(0,0);}
- if(tab==='day')drawDay(main);else if(tab==='find')drawFind(main);else drawMe(main);
+ if(tab==='day')drawDay(main);else if(tab==='find')drawFind(main);else if(tab==='sale'&&owner())drawSale(main);else drawMe(main);
  drawSide();
 }
 function fresh(){
@@ -133,6 +133,32 @@ function drawDay(main){
 function line(x){
  const s=status(x),want=reservationRequestSummary(x),own=memoOf(x),pay=due(x),day=tab==='find';
  return '<li><button class="line '+(x.studio_name===PHILO?'ph':'yd')+(s==='이용완료'&&!day?' done':'')+(canceledBooking(x)?' off':'')+(picked?.key===x.key?' on':'')+'" data-row="'+esc(x.key)+'"><time>'+(day?esc(x.shoot_date.slice(2).replace(/-/g,'.'))+'<small>'+esc(x.shoot_time)+'</small>':esc(x.shoot_time||'미정'))+'</time><span><b>'+esc(x.customer_name||'이름 없음')+'</b><small>'+esc([shop(x.studio_name),kindOf(x),countOf(x)+'명'].join(' · '))+'</small>'+(own?'<em class="note">'+esc(own)+'</em>':'')+(want?'<em>'+esc(want)+'</em>':'')+'</span><i>'+esc(canceledBooking(x)?s:day?s:pay||s)+'</i></button></li>';
+}
+// ---- 매출: 사장님 계정에만 나온다. 서버도 사장님 계정이 아니면 내주지 않는다.
+const owner=()=>!account().endsWith(STAFF),coin=n=>(Number(n)||0).toLocaleString('ko-KR')+'원';
+const saleSum=v=>v.yd.total+v.pb.total+(v.sg?v.sg.total??v.sg.naver??v.sg.till??0:0);
+async function loadSales(){
+ const run=++saleRun;
+ try{const got=await read('studio_view_sales',[['select','day,value'],['day','lte.'+today()],['order','day.desc'],['limit','14']]);if(run!==saleRun)return;sales=got.map(r=>({day:String(r.day).slice(0,10),...parse(r.value)})).filter(r=>r.yd&&r.pb);failed='';}
+ catch(e){if(run!==saleRun)return;if(e instanceof NeedLogin)return drawLogin('로그인이 끝나서 다시 로그인해 주세요.');failed=navigator.onLine?'매출을 읽지 못했습니다.':'인터넷이 연결되어 있지 않습니다.';}
+ draw();
+}
+function saleFresh(v,day){
+ if(day!==today()||!v?.at)return '';
+ const hm=s=>{const d=new Date(s);return pad(d.getHours())+':'+pad(d.getMinutes());},h=new Date().getHours(),old=h>=10&&h<20&&[v.at.shop,v.at.sg].some(s=>s&&Date.now()-new Date(s)>40*60000);
+ return '<p class="fresh'+(old?' old':'')+'">'+[v.at.shop?'예약금 '+hm(v.at.shop):'',v.at.sg?'서귀포 예약금 '+hm(v.at.sg):'',v.at.pos?'서귀포 포스 '+hm(v.at.pos):''].filter(Boolean).join(' · ')+' 기준'+(old?' · 사진관 PC가 꺼져 있을 수 있습니다':'')+'</p>';
+}
+function drawSale(main){
+ const day=saleDay||today(),v=sales?.find(r=>r.day===day),gap=Math.round((new Date(today()+'T12:00')-new Date(day+'T12:00'))/864e5),first=shiftIsoDate(today(),-13);
+ const head='<header class="datebar"><button data-sale="'+shiftIsoDate(day,-1)+'" aria-label="하루 전"'+(day<=first?' disabled':'')+'>'+ico('back')+'</button><div class="date"><b>'+dateText(day)+'</b><small>'+(gap===0?'오늘':gap===1?'어제':gap+'일 전')+'</small></div><button data-sale="'+shiftIsoDate(day,1)+'" aria-label="하루 뒤"'+(gap===0?' disabled':'')+'>'+ico('next')+'</button></header>';
+ const past=(sales||[]).filter(r=>r.day!==day),list=past.length?'<section class="saledays"><h2>다른 날</h2><ul>'+past.map(r=>'<li><button data-sale="'+r.day+'"><span>'+dateText(r.day)+'</span><b>'+coin(saleSum(r))+'</b></button></li>').join('')+'</ul></section>':'';
+ if(!sales)return put(main,head+'<div class="empty">'+(failed?'<b>'+esc(failed)+'</b><button class="plain" data-saleagain>다시 읽기</button>':'읽는 중입니다.')+'</div>');
+ const warn=failed?'<p class="fresh old">'+esc(failed)+' 조금 전 금액입니다.</p>':'';
+ if(!v)return put(main,head+warn+'<div class="empty"><b>아직 금액이 없습니다.</b><span>'+(gap?'이 날의 기록이 없습니다.':'사진관 PC에서 통합관리를 켜면 나옵니다.')+'</span></div>'+list);
+ const row=(k,n,cls='')=>'<div class="'+cls+'"><dt>'+k+'</dt><dd>'+n+'</dd></div>',groups=g=>(g||[]).map(([a,n])=>row(coin(a)+' × '+n+'건',coin(a*n))).join(''),bad=s=>'<p class="bad">'+s+'</p>',soft=s=>'<p class="soft">'+s+'</p>';
+ const shopCard=(name,x,cls)=>'<article class="'+cls+'"><header><h2>'+name+'</h2><b>'+coin(x.total)+'</b></header>'+(x.count?'<dl>'+groups(x.groups)+'</dl>':soft('네이버로 받은 예약금이 없습니다.'))+(x.fees?soft('취소·노쇼로 남은 '+coin(x.fee)+'이 들어 있습니다.'):'')+(x.check?bad('금액을 확인하지 못한 예약 '+x.check+'건은 뺐습니다.'):'')+'</article>';
+ const s=v.sg,p=s?.parts,branch='<article class="sg"><header><h2>서귀포사진관</h2><b>'+(!s?'—':coin(s.total??s.naver??s.till))+'</b></header>'+(!s?bad('서귀포 매출을 아직 읽지 못했습니다.'):'<dl>'+row('네이버 예약금',s.naver==null?'—':coin(s.naver),'part')+groups(s.groups)+row('포스 매출',s.till==null?'—':coin(s.till),'part')+(p?[['카드',p.card],['현금',p.cash],['현금영수증',p.slip],['기타',p.other]].filter(r=>r[1]).map(r=>row(r[0],coin(r[1]))).join(''):'')+'</dl>'+(s.till==null?bad(s.state==='login'?'포스 로그인이 풀려서 예약금만 보입니다.':'포스 매출을 아직 못 읽어 예약금만 보입니다.'):s.naver==null?bad('예약금을 아직 못 읽어 포스 매출만 보입니다.'):'')+(s.gap?bad('포스에 찍은 예약금이 네이버보다 '+coin(Math.abs(s.gap))+' '+(s.gap>0?'많습니다.':'적습니다.')):'')+(s.fees?soft('취소·노쇼로 남은 '+coin(s.fee)+'이 들어 있습니다.'):'')+(s.check?bad('금액을 확인하지 못한 예약 '+s.check+'건은 뺐습니다.'):''))+'</article>';
+ put(main,head+'<section class="salesum"><small>확인된 금액</small><strong>'+coin(saleSum(v))+'</strong><p>연동과 필로블루는 네이버 예약금만 들어 있습니다. 현장 결제는 토스에서 확인해 주세요.</p></section>'+warn+saleFresh(v,day)+'<section class="salecards">'+shopCard('연동사진관',v.yd,'yd')+shopCard('필로블루',v.pb,'ph')+branch+'</section>'+list);
 }
 // ---- 손님 찾기
 function drawFind(main){
@@ -204,7 +230,7 @@ function drawMe(main){
  put(main,'<header class="findhead"><h1>설정</h1></header><div class="me"><section><h2>로그인</h2><p>'+esc(account().replace(STAFF,''))+'</p><button class="plain" data-out>이 기기에서 로그아웃</button></section>'+(app?'':'<section><h2>앱으로 설치</h2><p>'+(ios?'Safari 아래의 공유 버튼을 누르고 <b>홈 화면에 추가</b>를 고르세요.':mac?'Safari는 <b>파일 → Dock에 추가</b>, 크롬은 주소창 오른쪽의 <b>설치</b> 버튼을 누르세요.':'브라우저 메뉴에서 <b>앱 설치</b> 또는 <b>홈 화면에 추가</b>를 고르세요.')+'</p></section>')+'<section><h2>조회 전용</h2><p>여기서는 예약과 손님 정보를 볼 수만 있습니다. 고치거나 메일을 보내는 일은 사진관 PC에서 합니다.</p></section></div>');
 }
 function drawLogin(note=''){
- rows=[];customers=[];memos={};span=null;loaded='';picked=null;found=null;query='';stamp='';busy++;finding++;document.body.classList.remove('open');
+ rows=[];customers=[];memos={};span=null;sales=null;saleDay='';saleRun++;tab='day';loaded='';picked=null;found=null;query='';stamp='';busy++;finding++;document.body.classList.remove('open');
  root.innerHTML='<form class="login"><img src="icon-192.png" alt="" width="64" height="64"><h1>연동 조회</h1><p>예약과 손님 정보를 봅니다.</p><label>아이디<input name="email" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required></label><label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label><p class="bad" role="alert">'+esc(note)+'</p><button class="go">로그인</button></form>';
  $('.login').onsubmit=async e=>{
   e.preventDefault();const f=e.target,b=$('.go'),bad=$('.bad');b.disabled=true;b.textContent='로그인 중';bad.textContent='';
@@ -216,11 +242,13 @@ function go(d){if(!d||d===date)return;date=d;picked=null;loadDay();}
 document.addEventListener('click',e=>{
  const b=e.target.closest('button,#shade');if(!b)return;const d=b.dataset;
  if(b.id==='shade'||'close' in d)close();
- else if(d.tab){if(picked)close();tab=d.tab;failed='';draw();if(tab==='day')loadDay(loaded===date);if(tab==='find'&&!query)$('#q')?.focus();}
+ else if(d.tab){if(picked)close();tab=d.tab;failed='';draw();if(tab==='day')loadDay(loaded===date);if(tab==='sale'){saleDay='';draw();loadSales();}if(tab==='find'&&!query)$('#q')?.focus();}
  else if(d.move)go(shiftIsoDate(date,+d.move));
  else if(d.mode){mode=d.mode;try{localStorage.setItem('studio.view.mode',mode);}catch{}draw();}
  else if(d.row)open(d.row);
  else if(d.col){const box=$('.scroll'),h=$('[data-head="'+d.col+'"]'),side=$('thead th').offsetWidth;box.scrollTo({left:h.offsetLeft-side,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});}
+ else if(d.sale){saleDay=d.sale===today()?'':d.sale;draw();scrollTo(0,0);}
+ else if('saleagain' in d){failed='';draw();loadSales();}
  else if('again' in d)loadDay();
  else if('findagain' in d)find();
  else if('out' in d)signOut().then(()=>drawLogin());
@@ -229,7 +257,7 @@ document.addEventListener('input',e=>{if(e.target.id==='q'){query=e.target.value
 document.addEventListener('change',e=>{if(e.target.matches('.date input'))go(e.target.value);});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')close();if(e.key==='Enter'&&e.target.id==='q'){clearTimeout(askTimer);find();e.target.blur();}});
 let seen=today();
-function again(){if(!signedIn()||document.hidden)return;if(seen!==today()){if(date===seen)date=today();seen=today();}if(tab==='day')loadDay(loaded===date);}
+function again(){if(!signedIn()||document.hidden)return;if(seen!==today()){if(date===seen)date=today();seen=today();}if(tab==='day')loadDay(loaded===date);if(tab==='sale')loadSales();}
 document.addEventListener('visibilitychange',again);addEventListener('online',again);setInterval(again,60000);
 // 새 화면이 올라오면 스스로 바뀐다. 손님 정보를 보거나 글자를 적는 중이면 끝난 뒤에 바뀐다.
 async function renew(){
